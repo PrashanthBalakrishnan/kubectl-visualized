@@ -209,6 +209,7 @@ a {
   grid-template-columns: 300px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+  min-width: 0;
 }
 
 .panel {
@@ -304,6 +305,7 @@ a {
 .stage {
   padding: 16px;
   scroll-margin-top: 12px;
+  min-width: 0;
 }
 
 .kicker {
@@ -770,22 +772,81 @@ a {
   border-radius: 16px;
   overflow: hidden;
   background: #07111f;
+  max-width: 100%;
 }
 
-.cluster-stage {
+.sequence-stage {
   position: relative;
-  height: min(58vh, 500px);
-  min-height: 340px;
-  background: #07111f;
-  isolation: isolate;
   z-index: 0;
+  width: 100%;
+  max-width: 100%;
+  max-height: min(68vh, 620px);
+  overflow: auto;
+  background: #000;
 }
 
 .home-stage {
-  height: 420px;
   border: 1px solid var(--line);
   border-radius: 16px;
-  overflow: hidden;
+  max-height: 560px;
+}
+
+.sequence-board {
+  background: #000;
+}
+
+.seq-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #000;
+  padding: 8px 0 6px;
+}
+
+.seq-groups,
+.seq-lanes {
+  display: flex;
+}
+
+.seq-group {
+  box-sizing: border-box;
+  height: 22px;
+  margin: 0 6px;
+  border-radius: 3px;
+  background: #1a6fb5;
+  color: #f4f8ff;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.seq-lane {
+  box-sizing: border-box;
+  height: 28px;
+  margin: 8px 6px 0;
+  border: 1.6px solid;
+  border-radius: 3px;
+  background: #05070c;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.seq-lane.is-active {
+  box-shadow: 0 0 0 1px currentColor;
+}
+
+.sequence {
+  display: block;
+  font-family: var(--sans);
+}
+
+.seq-msg {
+  cursor: pointer;
 }
 
 .cluster-canvas,
@@ -872,9 +933,6 @@ a {
   z-index: 5;
 }
 
-.player:has(.intro-card:not([hidden])) .label-layer {
-  visibility: hidden;
-}
 
 .intro-card[hidden] {
   display: none;
@@ -1040,10 +1098,9 @@ a {
     font-size: 0.84rem;
   }
 
-  .cluster-stage,
+  .sequence-stage,
   .home-stage {
-    height: 360px;
-    min-height: 300px;
+    max-height: 420px;
   }
 
   .gl-label {

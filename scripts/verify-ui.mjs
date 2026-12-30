@@ -20,10 +20,9 @@ async function checkViewport(name, width, height) {
   if (count !== commands.length) failures.push(`${name}: listed ${count}, expected ${commands.length}`);
 
   await page.locator(".cmd").first().click();
-  await page.waitForSelector(".cluster-stage canvas, .cluster-stage .plane");
-  const canvas = await page.locator(".cluster-stage canvas").count();
-  const fallback = await page.locator(".cluster-stage .plane").count();
-  if (!canvas && !fallback) failures.push(`${name}: cluster view did not render`);
+  await page.waitForSelector(".sequence-stage .sequence");
+  const diagram = await page.locator(".sequence-stage .sequence").count();
+  if (!diagram) failures.push(`${name}: sequence view did not render`);
 
   for (const command of commands) {
     console.log(`${name}: ${command.id}`);
@@ -48,11 +47,10 @@ async function checkViewport(name, width, height) {
       const pods = await page.locator(".pod").count();
       const extras = await page.locator(".extra").count();
       if (pods + extras < 0) failures.push("impossible");
-      const overflow = await page.evaluate(() => {
-        const stage = document.querySelector(".stage");
-        return stage.scrollWidth > stage.clientWidth + 8;
-      });
-      if (overflow) failures.push(`${name}: ${command.id} step ${index + 1} overflows stage`);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 8);
+      if (overflow) failures.push(`${name}: ${command.id} step ${index + 1} overflows the page`);
+      const arrows = await page.locator(".seq-msg").count();
+      if (arrows < 1) failures.push(`${name}: ${command.id} step ${index + 1} has no sequence arrows`);
       if (index < command.steps.length - 1) {
         await page.locator("[data-action=step]").click();
         await page.locator("[data-action=step]").click();

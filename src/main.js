@@ -1,8 +1,6 @@
 import { callFor } from "./calls.js";
-import { createClusterView, webglAvailable } from "./cluster3d.js";
 import { categories, commands, commandById, matchCommand } from "./commands.js";
-import { drawLinks, renderDiagram } from "./diagram.js";
-import { baseScene } from "./scene.js";
+import { renderSequence } from "./sequence.js";
 
 const app = document.querySelector("#app");
 
@@ -20,7 +18,6 @@ const state = {
   revealStage: false,
   intro: false,
   phase: "request",
-  view: null,
 };
 
 const REQUEST_MS = 2200;
@@ -158,24 +155,12 @@ function updateControls() {
   play.textContent = state.intro || state.playing ? "Pause" : "Play";
 }
 
-function mountCluster(sceneState, call) {
-  const host = app.querySelector(".cluster-stage");
+function mountSequence() {
+  const host = app.querySelector(".sequence-stage");
   if (!host) return;
-  if (state.view) {
-    state.view.dispose();
-    state.view = null;
-  }
-  if (webglAvailable()) {
-    try {
-      state.view = createClusterView(host);
-      state.view.setScene(sceneState, call, state.phase);
-      return;
-    } catch {
-      state.view = null;
-    }
-  }
-  renderDiagram(host, sceneState);
-  requestAnimationFrame(() => drawLinks(host, sceneState, call, state.phase));
+  const command = currentCommand();
+  if (command) renderSequence(host, command, { step: state.step, phase: state.phase, intro: state.intro });
+  else renderSequence(host, commandById("apply"), { complete: true });
 }
 
 function paintStep() {
@@ -218,14 +203,7 @@ function paintStep() {
     beat.classList.toggle("is-done", index < state.step);
     beat.style.setProperty("--fill", index < state.step ? "100%" : index === state.step ? (state.phase === "reply" ? "100%" : "48%") : "0%");
   });
-  if (state.view) state.view.setScene(step.scene, call, state.phase);
-  else {
-    const host = app.querySelector(".cluster-stage");
-    if (host && !host.querySelector("canvas")) {
-      renderDiagram(host, step.scene);
-      requestAnimationFrame(() => drawLinks(host, step.scene, call, state.phase));
-    }
-  }
+  mountSequence();
   if (finished) {
     const body = app.querySelector(".terminal-body");
     if (body && command.output[0] && !body.textContent.includes(command.output[0])) render();
@@ -348,7 +326,7 @@ function render() {
             <h2>${escapeHtml(command.syntax)}</h2>
             <p class="summary">${escapeHtml(command.summary)}</p>
             <div class="player${state.playing ? " is-playing" : ""}${showingReply ? " is-reply" : ""}">
-              <div class="cluster-stage" aria-label="Animated cluster"></div>
+              <div class="sequence-stage" aria-label="Command sequence"></div>
               <div class="intro-card"${state.intro ? "" : " hidden"}>
                 <p class="kicker">Now playing</p>
                 <strong>${escapeHtml(command.example)}</strong>
@@ -404,7 +382,8 @@ function render() {
             <p class="kicker">Start here</p>
             <h2>See what kubectl actually does</h2>
             <p class="home-note">Kubernetes is a team of parts. kubectl talks to the API server. etcd stores the desired state. Controllers and the scheduler make that state real. Kubelets start containers on worker nodes. This practice cluster already has the web app running. Commands such as apply start from an empty cluster so you can watch each request go out and each reply come back.</p>
-            <div class="cluster-stage home-stage" aria-label="Practice cluster"></div>
+            <p class="home-note">The diagram below is kubectl apply, drawn as a sequence. Time runs downward. Each arrow is one call, and the arrow back is the reply.</p>
+            <div class="sequence-stage home-stage" aria-label="Example sequence for kubectl apply"></div>
           `
           }
         </section>
@@ -412,12 +391,7 @@ function render() {
     </div>
   `;
 
-  if (state.view) {
-    state.view.dispose();
-    state.view = null;
-  }
-  if (command) mountCluster(command.steps[state.step].scene, call);
-  else mountCluster(baseScene(), null);
+  mountSequence();
 
   const input = app.querySelector("#term-input");
   if (input && typed) input.value = typed;
@@ -497,6 +471,13 @@ function render() {
     });
   });
 
+  app.querySelector(".sequence-stage")?.addEventListener("click", (event) => {
+    const message = event.target.closest(".seq-msg");
+    if (!message || !command) return;
+    stopTimer();
+    showStep(Number(message.dataset.step), { phase: message.dataset.phase === "reply" ? "reply" : "request" });
+  });
+
   app.querySelector("[data-action=step]")?.addEventListener("click", () => {
     if (!command) return;
     stopTimer();
@@ -515,7 +496,7 @@ function readHash() {
 
 window.addEventListener("hashchange", readHash);
 window.addEventListener("resize", () => {
-  state.view?.resize();
+  mountSequence();
 });
 
 render();

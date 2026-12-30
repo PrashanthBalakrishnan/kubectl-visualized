@@ -13,8 +13,5 @@
   "devDependencies": {
     "playwright": "^1.66.1",
     "vite": "^6.3.5"
-  },
-  "dependencies": {
-    "three": "^0.188.0"
   }
 }
