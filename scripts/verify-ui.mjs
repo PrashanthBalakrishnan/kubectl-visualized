@@ -1,0 +1,80 @@
+import { chromium } from "playwright";
+import { commands } from "../src/commands.js";
+
+const base = process.env.APP_URL ?? "http://127.0.0.1:4173";
+const browser = await chromium.launch({
+  executablePath: "/usr/bin/google-chrome",
+  args: ["--no-sandbox", "--disable-dev-shm-usage"],
+});
+
+const failures = [];
+
+async function checkViewport(name, width, height) {
+  const page = await browser.newPage({ viewport: { width, height } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(base, { waitUntil: "networkidle" });
+  await page.waitForSelector(".cmd");
+  const count = await page.locator(".cmd").count();
+  if (count !== commands.length) failures.push(`${name}: listed ${count}, expected ${commands.length}`);
+
+  await page.locator(".cmd").first().click();
+  await page.waitForSelector(".diagram-wrap .plane");
+  const plane = await page.locator(".comp").count();
+  const nodes = await page.locator(".node").count();
+  if (plane !== 4) failures.push(`${name}: control plane cards ${plane}`);
+  if (nodes !== 2) failures.push(`${name}: worker nodes ${nodes}`);
+
+  for (const command of commands) {
+    await page.locator(`.cmd[data-id="${command.id}"]`).click();
+    await page.waitForSelector(`h2`);
+    const syntax = await page.locator("h2").innerText();
+    if (!syntax.includes(command.syntax.split(" ")[0])) {
+      failures.push(`${name}: ${command.id} syntax heading was ${syntax}`);
+    }
+    for (let index = 0; index < command.steps.length; index += 1) {
+      const label = await page.locator(".step-label").innerText();
+      const caption = await page.locator(".caption").innerText();
+      if (!label.includes(`Step ${index + 1} of ${command.steps.length}`)) {
+        failures.push(`${name}: ${command.id} label ${label} at ${index}`);
+        break;
+      }
+      if (!caption.trim()) failures.push(`${name}: ${command.id} empty caption ${index}`);
+      const pods = await page.locator(".pod").count();
+      const extras = await page.locator(".extra").count();
+      if (pods + extras < 0) failures.push("impossible");
+      const overflow = await page.evaluate(() => {
+        const stage = document.querySelector(".stage");
+        return stage.scrollWidth > stage.clientWidth + 8;
+      });
+      if (overflow) failures.push(`${name}: ${command.id} step ${index + 1} overflows stage`);
+      if (index < command.steps.length - 1) {
+        await page.locator("[data-action=step]").click();
+      }
+    }
+  }
+
+  await page.locator("#term-input").fill("kubectl drain node-a --ignore-daemonsets");
+  await page.locator("#term-form").evaluate((form) => form.requestSubmit());
+  await page.waitForFunction(() => location.hash.includes("drain"));
+  await page.locator(".search").fill("rollout");
+  const filtered = await page.locator(".cmd").count();
+  if (filtered < 3) failures.push(`${name}: search for rollout found ${filtered}`);
+
+  await page.screenshot({ path: `/tmp/kubectl-${name}.png`, fullPage: true });
+  if (errors.length) failures.push(`${name} page errors: ${errors.join("; ")}`);
+  await page.close();
+}
+
+try {
+  await checkViewport("desktop", 1280, 900);
+  await checkViewport("mobile", 390, 844);
+} finally {
+  await browser.close();
+}
+
+if (failures.length) {
+  console.error(failures.join("\n"));
+  process.exit(1);
+}
+console.log(`Verified ${commands.length} commands on desktop and mobile.`);

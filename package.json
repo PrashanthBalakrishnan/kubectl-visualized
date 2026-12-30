@@ -1,0 +1,17 @@
+{
+  "name": "kubectl-visualized",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Kubernetes Commands, Visualized — an interactive guide to common kubectl commands.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node scripts/validate.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1",
+    "vite": "^6.3.5"
+  }
+}
