@@ -161,7 +161,7 @@ function shortLabel(link, call) {
   return link.label || "call";
 }
 
-export function drawLinks(wrap, scene, call) {
+export function drawLinks(wrap, scene, call, phase = "request") {
   const old = wrap.querySelector("svg.wires");
   if (old) old.remove();
   const links = scene.links?.length ? scene.links : [];
@@ -186,10 +186,12 @@ export function drawLinks(wrap, scene, call) {
   svg.append(defs);
 
   links.forEach((link, index) => {
-    const from = box(wrap, link.from);
-    const to = box(wrap, link.to);
+    const alreadyReply = Boolean(link.reply || call?.kind === "reply");
+    const reverse = phase === "reply" && !alreadyReply;
+    const from = box(wrap, reverse ? link.to : link.from);
+    const to = box(wrap, reverse ? link.from : link.to);
     if (!from || !to) return;
-    const reply = Boolean(link.reply || call?.kind === "reply");
+    const reply = alreadyReply || reverse;
     const { d, labelX, labelY } = curve(from, to);
 
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");

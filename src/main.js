@@ -1,4 +1,5 @@
 import { callFor } from "./calls.js";
+import { createClusterView, webglAvailable } from "./cluster3d.js";
 import { categories, commands, commandById, matchCommand } from "./commands.js";
 import { drawLinks, renderDiagram } from "./diagram.js";
 import { baseScene } from "./scene.js";
@@ -17,7 +18,13 @@ const state = {
     { kind: "muted", text: "Try: kubectl apply -f web-deploy.yaml" },
   ],
   revealStage: false,
+  intro: false,
+  phase: "request",
+  view: null,
 };
+
+const REQUEST_MS = 2200;
+const REPLY_MS = 2400;
 
 function escapeHtml(value) {
   return value
@@ -44,46 +51,60 @@ function currentCommand() {
 
 function stopTimer() {
   if (state.timer) {
-    clearInterval(state.timer);
+    clearTimeout(state.timer);
     state.timer = null;
   }
   state.playing = false;
 }
 
-function showStep(index, { play = false } = {}) {
+function revealOutput(command) {
+  const already = state.history.some((line) => line.forCommand === command.id && line.kind === "ok");
+  if (already) return;
+  for (const line of command.output) {
+    state.history.push({ kind: "ok", text: line, forCommand: command.id });
+  }
+}
+
+function showStep(index, { play = false, phase = "request" } = {}) {
   const command = currentCommand();
   if (!command) return;
+  state.intro = false;
+  state.phase = phase;
   state.step = Math.max(0, Math.min(index, command.steps.length - 1));
-  if (state.step === command.steps.length - 1) {
-    stopTimer();
-    const already = state.history.some((line) => line.forCommand === command.id && line.kind === "ok");
-    if (!already) {
-      for (const line of command.output) {
-        state.history.push({ kind: "ok", text: line, forCommand: command.id });
-      }
-    }
-  }
-  render();
-  if (play && state.step < command.steps.length - 1) startPlayback();
+  if (app.querySelector(".player")) paintStep();
+  else render();
+  if (play) startPlayback();
 }
 
 function startPlayback() {
   const command = currentCommand();
   if (!command) return;
-  stopTimer();
+  if (state.timer) clearTimeout(state.timer);
   state.playing = true;
-  state.timer = setInterval(() => {
-    if (state.step >= command.steps.length - 1) {
-      stopTimer();
-      render();
-      return;
-    }
-    showStep(state.step + 1);
-    if (state.step >= command.steps.length - 1) stopTimer();
-    else state.playing = true;
-    updateControls();
-  }, 3600);
+  state.timer = setTimeout(advancePlayback, state.phase === "reply" ? REPLY_MS : REQUEST_MS);
   updateControls();
+  paintStep();
+}
+
+function advancePlayback() {
+  const command = currentCommand();
+  if (!command || !state.playing) return;
+  if (state.phase === "request") {
+    state.phase = "reply";
+    paintStep();
+    state.timer = setTimeout(advancePlayback, REPLY_MS);
+    return;
+  }
+  if (state.step >= command.steps.length - 1) {
+    stopTimer();
+    paintStep();
+    return;
+  }
+  state.phase = "request";
+  state.step += 1;
+  state.playing = true;
+  paintStep();
+  state.timer = setTimeout(advancePlayback, REQUEST_MS);
 }
 
 function selectCommand(command, { typed } = {}) {
@@ -95,8 +116,16 @@ function selectCommand(command, { typed } = {}) {
   state.history.push({ kind: "muted", text: command.summary });
   location.hash = `#/command/${command.id}`;
   state.revealStage = true;
+  state.intro = true;
+  state.phase = "request";
   render();
-  startPlayback();
+  window.setTimeout(() => {
+    if (state.commandId !== command.id || !state.intro) return;
+    state.intro = false;
+    state.phase = "request";
+    paintStep();
+    startPlayback();
+  }, 1600);
 }
 
 function runInput(raw) {
@@ -126,35 +155,109 @@ function runInput(raw) {
 function updateControls() {
   const play = app.querySelector("[data-action=play]");
   if (!play) return;
-  play.textContent = state.playing ? "Pause" : "Play";
+  play.textContent = state.intro || state.playing ? "Pause" : "Play";
 }
 
-function renderDiagramPanel() {
+function mountCluster(sceneState, call) {
+  const host = app.querySelector(".cluster-stage");
+  if (!host) return;
+  if (state.view) {
+    state.view.dispose();
+    state.view = null;
+  }
+  if (webglAvailable()) {
+    try {
+      state.view = createClusterView(host);
+      state.view.setScene(sceneState, call, state.phase);
+      return;
+    } catch {
+      state.view = null;
+    }
+  }
+  renderDiagram(host, sceneState);
+  requestAnimationFrame(() => drawLinks(host, sceneState, call, state.phase));
+}
+
+function paintStep() {
   const command = currentCommand();
-  const wrap = app.querySelector(".diagram-wrap");
-  if (!command || !wrap) return;
-  const scene = command.steps[state.step].scene;
-  renderDiagram(wrap, scene);
-  requestAnimationFrame(() => drawLinks(wrap, scene, callFor(command.id, state.step)));
+  if (!command) return;
+  const step = command.steps[state.step];
+  const call = callFor(command.id, state.step);
+  const last = state.step === command.steps.length - 1;
+  const finished = last && state.phase === "reply";
+  if (finished) revealOutput(command);
+  const caption = app.querySelector(".caption");
+  const stepLabel = app.querySelector(".step-label");
+  const phaseLabel = app.querySelector(".phase-label");
+  const play = app.querySelector("[data-action=play]");
+  const callHost = app.querySelector(".call-host");
+  const resultHost = app.querySelector(".result-host");
+  const intro = app.querySelector(".intro-card");
+  const lower = app.querySelector(".lower-line");
+  const banner = app.querySelector(".scene-banner");
+  if (caption) caption.textContent = step.caption;
+  if (stepLabel) stepLabel.textContent = `Step ${state.step + 1} of ${command.steps.length}`;
+  const showingReply = state.phase === "reply" || call?.kind === "reply";
+  if (phaseLabel) {
+    phaseLabel.textContent = state.intro ? "Starting" : showingReply ? "Reply coming back" : "Request going out";
+  }
+  if (play) play.textContent = state.intro || state.playing ? "Pause" : "Play";
+  if (callHost) callHost.innerHTML = renderCall(call, showingReply ? "reply" : state.phase);
+  if (lower && call) lower.textContent = beatLine(call, showingReply ? "reply" : state.phase);
+  if (banner) banner.textContent = step.scene.banner || "";
+  if (intro) intro.hidden = !state.intro;
+  app.querySelector(".player")?.classList.toggle("is-reply", showingReply);
+  app.querySelector(".player")?.classList.toggle("is-playing", state.playing);
+  if (resultHost) {
+    resultHost.innerHTML = finished
+      ? `<div class="result"><h3>What the terminal gets back</h3><pre>${escapeHtml(command.output.join("\n"))}</pre></div>`
+      : `<p class="result-wait">The terminal reply appears here when the last step finishes.</p>`;
+  }
+  app.querySelectorAll(".beat").forEach((beat, index) => {
+    beat.classList.toggle("is-on", index === state.step);
+    beat.classList.toggle("is-done", index < state.step);
+    beat.style.setProperty("--fill", index < state.step ? "100%" : index === state.step ? (state.phase === "reply" ? "100%" : "48%") : "0%");
+  });
+  if (state.view) state.view.setScene(step.scene, call, state.phase);
+  else {
+    const host = app.querySelector(".cluster-stage");
+    if (host && !host.querySelector("canvas")) {
+      renderDiagram(host, step.scene);
+      requestAnimationFrame(() => drawLinks(host, step.scene, call, state.phase));
+    }
+  }
+  if (finished) {
+    const body = app.querySelector(".terminal-body");
+    if (body && command.output[0] && !body.textContent.includes(command.output[0])) render();
+  }
 }
 
-function renderCall(call) {
+function beatLine(call, phase) {
   if (!call) return "";
-  const kind = call.kind === "reply" ? "Reply" : call.kind === "local" ? "On this machine" : "Request";
+  const reply = phase === "reply" || call.kind === "reply";
+  if (!reply) return `${call.from} → ${call.to} · ${call.request.method} ${call.request.path}`;
+  if (call.kind === "reply") return `${call.from} → ${call.to} · ${call.response.method} ${call.response.path}`;
+  return `${call.to} → ${call.from} · ${call.response.method} ${call.response.path}`;
+}
+
+function renderCall(call, phase = "request") {
+  if (!call) return "";
+  const kind = phase === "reply" || call.kind === "reply" ? "Reply" : call.kind === "local" ? "On this machine" : "Request";
+  const sending = phase !== "reply";
   return `
     <section class="call-card" aria-live="polite">
       <div class="call-head">
-        <span class="call-kind ${escapeHtml(call.kind)}">${kind}</span>
+        <span class="call-kind ${escapeHtml(phase === "reply" || call.kind === "reply" ? "reply" : call.kind)}">${kind}</span>
         <strong>${escapeHtml(call.title)}</strong>
       </div>
       <p class="call-route">${escapeHtml(call.from)} <span aria-hidden="true">→</span> ${escapeHtml(call.to)}</p>
       <div class="call-grid">
-        <div class="call-pane">
+        <div class="call-pane${sending ? " is-live" : ""}">
           <h3>What is sent</h3>
           <p class="call-method">${escapeHtml(call.request.method)} <span>${escapeHtml(call.request.path)}</span></p>
           <pre>${escapeHtml(call.request.body)}</pre>
         </div>
-        <div class="call-pane reply">
+        <div class="call-pane reply${sending ? "" : " is-live"}">
           <h3>What comes back</h3>
           <p class="call-method">${escapeHtml(call.response.method)} <span>${escapeHtml(call.response.path)}</span></p>
           <pre>${escapeHtml(call.response.body)}</pre>
@@ -170,7 +273,8 @@ function render() {
   const list = filteredCommands();
   const step = command ? command.steps[state.step] : null;
   const call = command ? callFor(command.id, state.step) : null;
-  const finished = Boolean(command && state.step === command.steps.length - 1);
+  const showingReply = state.phase === "reply" || call?.kind === "reply";
+  const finished = Boolean(command && state.step === command.steps.length - 1 && state.phase === "reply" && !state.intro);
   const scrollY = window.scrollY;
   const typed = app.querySelector("#term-input")?.value ?? "";
 
@@ -243,6 +347,39 @@ function render() {
             <p class="kicker">${escapeHtml(categories.find((item) => item.id === command.category)?.label ?? "")}</p>
             <h2>${escapeHtml(command.syntax)}</h2>
             <p class="summary">${escapeHtml(command.summary)}</p>
+            <div class="player${state.playing ? " is-playing" : ""}${showingReply ? " is-reply" : ""}">
+              <div class="cluster-stage" aria-label="Animated cluster"></div>
+              <div class="intro-card"${state.intro ? "" : " hidden"}>
+                <p class="kicker">Now playing</p>
+                <strong>${escapeHtml(command.example)}</strong>
+                <span>${escapeHtml(command.summary)}</span>
+              </div>
+              <div class="video-chrome">
+                <div class="video-meta">
+                  <span class="phase-label">${state.intro ? "Starting" : showingReply ? "Reply coming back" : "Request going out"}</span>
+                  <span class="step-label">Step ${state.step + 1} of ${command.steps.length}</span>
+                </div>
+                <p class="scene-banner">${escapeHtml(step.scene.banner || "")}</p>
+                <p class="caption">${escapeHtml(step.caption)}</p>
+                <p class="lower-line">${call ? escapeHtml(beatLine(call, showingReply ? "reply" : state.phase)) : ""}</p>
+              </div>
+            </div>
+            <div class="timeline" aria-label="Command timeline">
+              ${command.steps
+                .map(
+                  (_, index) =>
+                    `<button class="beat${index === state.step ? " is-on" : ""}${index < state.step ? " is-done" : ""}" type="button" data-beat="${index}" aria-label="Step ${index + 1}" style="--fill:${index < state.step ? "100%" : index === state.step ? (state.phase === "reply" ? "100%" : "48%") : "0%"}"></button>`,
+                )
+                .join("")}
+            </div>
+            <div class="lesson-bar">
+              <div class="controls">
+                <button class="playbtn primary" type="button" data-action="play">${state.intro || state.playing ? "Pause" : "Play"}</button>
+                <button class="playbtn" type="button" data-action="replay">Replay</button>
+                <button class="playbtn" type="button" data-action="step">Step forward</button>
+              </div>
+            </div>
+            <div class="call-host">${renderCall(call, showingReply ? "reply" : state.phase)}</div>
             <div class="meta-grid">
               <div class="meta">
                 <h3>Example</h3>
@@ -255,28 +392,19 @@ function render() {
                 </ul>
               </div>
             </div>
-            <div class="lesson-bar">
-              <p class="caption">${escapeHtml(step.caption)}</p>
-              <div class="controls">
-                <button class="playbtn primary" type="button" data-action="play">${state.playing ? "Pause" : "Play"}</button>
-                <button class="playbtn" type="button" data-action="replay">Replay</button>
-                <button class="playbtn" type="button" data-action="step">Step forward</button>
-                <span class="step-label">Step ${state.step + 1} of ${command.steps.length}</span>
-              </div>
-            </div>
-            ${renderCall(call)}
+            <div class="result-host">
             ${
               finished
                 ? `<div class="result"><h3>What the terminal gets back</h3><pre>${escapeHtml(command.output.join("\n"))}</pre></div>`
                 : `<p class="result-wait">The terminal reply appears here when the last step finishes.</p>`
             }
-            <div class="diagram-wrap" aria-live="polite"></div>
+            </div>
           `
               : `
             <p class="kicker">Start here</p>
             <h2>See what kubectl actually does</h2>
             <p class="home-note">Kubernetes is a team of parts. kubectl talks to the API server. etcd stores the desired state. Controllers and the scheduler make that state real. Kubelets start containers on worker nodes. This practice cluster already has the web app running. Commands such as apply start from an empty cluster so you can watch each request go out and each reply come back.</p>
-            <div class="diagram-wrap"></div>
+            <div class="cluster-stage home-stage" aria-label="Practice cluster"></div>
           `
           }
         </section>
@@ -284,17 +412,18 @@ function render() {
     </div>
   `;
 
-  const wrap = app.querySelector(".diagram-wrap");
-  if (command) renderDiagramPanel();
-  else if (wrap) {
-    renderDiagram(wrap, baseScene());
+  if (state.view) {
+    state.view.dispose();
+    state.view = null;
   }
+  if (command) mountCluster(command.steps[state.step].scene, call);
+  else mountCluster(baseScene(), null);
 
   const input = app.querySelector("#term-input");
   if (input && typed) input.value = typed;
   if (state.revealStage) {
     state.revealStage = false;
-    app.querySelector(".lesson-bar")?.scrollIntoView({ block: "start" });
+    app.querySelector(".stage")?.scrollIntoView({ block: "start" });
   } else {
     window.scrollTo(0, scrollY);
   }
@@ -337,23 +466,42 @@ function render() {
     if (!command) return;
     if (state.playing) {
       stopTimer();
-      render();
+      paintStep();
       return;
     }
-    if (state.step >= command.steps.length - 1) showStep(0, { play: true });
+    state.intro = false;
+    if (state.step >= command.steps.length - 1 && state.phase === "reply") showStep(0, { play: true });
     else startPlayback();
   });
 
   app.querySelector("[data-action=replay]")?.addEventListener("click", () => {
     if (!command) return;
     state.history = state.history.filter((line) => line.forCommand !== command.id);
-    showStep(0, { play: true });
+    state.intro = true;
+    state.step = 0;
+    state.phase = "request";
+    render();
+    window.setTimeout(() => {
+      if (state.commandId !== command.id) return;
+      state.intro = false;
+      state.phase = "request";
+      paintStep();
+      startPlayback();
+    }, 1600);
+  });
+
+  app.querySelectorAll("[data-beat]").forEach((button) => {
+    button.addEventListener("click", () => {
+      stopTimer();
+      showStep(Number(button.dataset.beat));
+    });
   });
 
   app.querySelector("[data-action=step]")?.addEventListener("click", () => {
     if (!command) return;
     stopTimer();
-    if (state.step >= command.steps.length - 1) showStep(0);
+    if (state.phase === "request") showStep(state.step, { phase: "reply" });
+    else if (state.step >= command.steps.length - 1) showStep(0);
     else showStep(state.step + 1);
   });
 }
@@ -367,9 +515,7 @@ function readHash() {
 
 window.addEventListener("hashchange", readHash);
 window.addEventListener("resize", () => {
-  const command = currentCommand();
-  const wrap = app.querySelector(".diagram-wrap");
-  if (command && wrap) drawLinks(wrap, command.steps[state.step].scene, callFor(command.id, state.step));
+  state.view?.resize();
 });
 
 render();

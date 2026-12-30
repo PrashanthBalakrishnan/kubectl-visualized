@@ -13,21 +13,26 @@ async function checkViewport(name, width, height) {
   const page = await browser.newPage({ viewport: { width, height } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(base, { waitUntil: "networkidle" });
+  page.setDefaultTimeout(15000);
+  await page.goto(base, { waitUntil: "domcontentloaded" });
   await page.waitForSelector(".cmd");
   const count = await page.locator(".cmd").count();
   if (count !== commands.length) failures.push(`${name}: listed ${count}, expected ${commands.length}`);
 
   await page.locator(".cmd").first().click();
-  await page.waitForSelector(".diagram-wrap .plane");
-  const plane = await page.locator(".comp").count();
-  const nodes = await page.locator(".node").count();
-  if (plane !== 4) failures.push(`${name}: control plane cards ${plane}`);
-  if (nodes !== 2) failures.push(`${name}: worker nodes ${nodes}`);
+  await page.waitForSelector(".cluster-stage canvas, .cluster-stage .plane");
+  const canvas = await page.locator(".cluster-stage canvas").count();
+  const fallback = await page.locator(".cluster-stage .plane").count();
+  if (!canvas && !fallback) failures.push(`${name}: cluster view did not render`);
 
   for (const command of commands) {
+    console.log(`${name}: ${command.id}`);
     await page.locator(`.cmd[data-id="${command.id}"]`).click();
-    await page.waitForSelector(`h2`);
+    await page.waitForSelector(".player .caption");
+    await page.locator("[data-action=step]").click();
+    await page.locator("[data-beat='0']").click();
+    const play = page.locator("[data-action=play]");
+    if ((await play.innerText()) === "Pause") await play.click();
     const syntax = await page.locator("h2").innerText();
     if (!syntax.includes(command.syntax.split(" ")[0])) {
       failures.push(`${name}: ${command.id} syntax heading was ${syntax}`);
@@ -49,6 +54,7 @@ async function checkViewport(name, width, height) {
       });
       if (overflow) failures.push(`${name}: ${command.id} step ${index + 1} overflows stage`);
       if (index < command.steps.length - 1) {
+        await page.locator("[data-action=step]").click();
         await page.locator("[data-action=step]").click();
       }
     }
