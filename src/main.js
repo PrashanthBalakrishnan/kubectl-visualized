@@ -381,7 +381,7 @@ function render() {
               : `
             <p class="kicker">Start here</p>
             <h2>See what kubectl actually does</h2>
-            <p class="home-note">Kubernetes is a team of parts. kubectl talks to the API server. etcd stores the desired state. Controllers and the scheduler make that state real. Kubelets start containers on worker nodes. This practice cluster already has the web app running. Commands such as apply start from an empty cluster so you can watch each request go out and each reply come back.</p>
+            <p class="home-note">Kubernetes is a team of parts. kubectl talks to the API server. etcd stores API data. Controllers watch the API and create the missing objects. The scheduler picks a node and binds the Pod through the API server. The kubelet on that node starts the containers. This practice cluster already has the web app running. Commands such as apply start from an empty cluster so you can watch each request go out and each reply come back.</p>
             <p class="home-note">The diagram below is kubectl apply, drawn as a sequence. Time runs downward. Each arrow is one call, and the arrow back is the reply.</p>
             <div class="sequence-stage home-stage" aria-label="Example sequence for kubectl apply"></div>
           `

@@ -68,12 +68,9 @@ function applyStory() {
   });
   const s6 = withLinks(
     placed,
-    [
-      { from: "scheduler", to: "node-a", label: "bind" },
-      { from: "scheduler", to: "node-b", label: "bind" },
-    ],
-    ["scheduler", "node-a", "node-b"],
-    { control: { scheduler: "Bound Pods to nodes" } },
+    [{ from: "scheduler", to: "api", label: "bind Pods" }],
+    ["scheduler", "api", "node-a", "node-b"],
+    { control: { scheduler: "Binding through the API server", api: "Node names written on the Pods" } },
   );
   const ready = running();
   const s7 = withLinks(
@@ -94,9 +91,9 @@ function applyStory() {
     step("The API server checks who you are, then stores the Deployment in etcd.", s2),
     step("The deployment controller notices the new object and creates a ReplicaSet.", s3),
     step("The ReplicaSet controller creates 3 Pods. They are Pending until a node is chosen.", s4),
-    step("The scheduler looks at free capacity and picks a node for each Pod.", s5),
-    step("Each kubelet sees its new Pods, pulls the image, and starts the containers.", s6),
-    step("The containers pass their checks. The Pods become Ready and the Deployment is live.", s7),
+    step("The scheduler watches for Pods with no node, then filters and scores the nodes.", s5),
+    step("The scheduler binds each Pod by telling the API server which node it chose. apply has already returned once the Deployment was stored.", s6),
+    step("Each kubelet watches the API server, starts its assigned containers, and reports status. Ready means the containers passed their readiness checks.", s7),
   ];
 }
 
@@ -139,10 +136,10 @@ function describeStory() {
     patch(s1, {
       banner: "Events: Scheduled, Pulled, Created, Started",
       nodes: start.nodes.map((item) =>
-        item.id === "node-a" ? { ...item, kubelet: "Reported Started for web-2k4m" } : item,
+        item.id === "node-a" ? { ...item, kubelet: "Status already stored on the Pod" } : item,
       ),
     }),
-    [{ from: "node-a", to: "api", label: "status + events", reply: true }],
+    [{ from: "api", to: "etcd", label: "read Events" }],
     ["node-a", "api"],
     { control: { api: "Joining spec, status, and events" } },
   );
@@ -153,7 +150,7 @@ function describeStory() {
   );
   return [
     step("describe asks the API server for one object, not just its name.", s1),
-    step("The API server adds live status from the node and recent events.", s2),
+    step("kubectl also reads the Events already stored for that object. describe does not query the kubelet.", s2),
     step("You get a readable report: image, node, restarts, and what happened last.", s3),
   ];
 }
@@ -219,7 +216,7 @@ function clusterInfoStory() {
     ["api", "you"],
   );
   return [
-    step("cluster-info asks the API server for the addresses of key cluster services.", s1),
+    step("cluster-info prints the API server address from your kubeconfig, then lists services labeled kubernetes.io/cluster-service=true.", s1),
     step("A reply means kubectl can reach this cluster with your current context.", s2),
   ];
 }
@@ -239,7 +236,7 @@ function versionStory() {
   );
   return [
     step("kubectl prints its own version, then asks the API server for the server version.", s1),
-    step("You can see whether your kubectl and the cluster are close enough to work well together.", s2),
+    step("kubectl is supported within one minor version of the API server, older or newer.", s2),
   ];
 }
 
@@ -276,7 +273,7 @@ function runStory() {
         s2.nodes[1],
       ],
     }),
-    [{ from: "scheduler", to: "node-a", label: "bind nginx" }],
+    [{ from: "scheduler", to: "api", label: "bind nginx" }],
     ["node-a"],
   );
   const s4 = withLinks(
@@ -294,8 +291,8 @@ function runStory() {
   return [
     step("kubectl run asks the API server to create a single Pod.", s1),
     step("The Pod is stored, then the scheduler looks for a node.", s2),
-    step("The kubelet on the chosen node starts the container.", s3),
-    step("The Pod is Running. Unlike a Deployment, a bare Pod is not replaced if it disappears.", s4),
+    step("The scheduler binds the Pod through the API server. The kubelet on that node then starts the container.", s3),
+    step("The Pod is Running. The default restart policy is Always, so the kubelet restarts the container if it exits. No controller recreates the Pod if the Pod itself is deleted.", s4),
   ];
 }
 
@@ -333,8 +330,8 @@ function deleteStory() {
       pending: [pod("web-4h2p", "web-4h2p", "Pending", "nginx:1.27")],
       banner: "Replacement Pod is Pending",
     }),
-    [{ from: "controller", to: "scheduler", label: "new Pod" }],
-    ["scheduler"],
+    [{ from: "controller", to: "api", label: "create replacement" }],
+    ["controller", "api"],
   );
   const s5 = withLinks(
     patch(running(), {
@@ -350,10 +347,10 @@ function deleteStory() {
     { control: { controller: "3 of 3 replicas" } },
   );
   return [
-    step("delete tells the API server to remove the Pod.", s1),
-    step("The kubelet on that node stops the container and cleans up.", s2),
-    step("Because a Deployment owns this Pod, the controller notices the missing replica.", s3),
-    step("A replacement Pod is created and waits for the scheduler.", s4),
+    step("delete asks the API server to remove the Pod. By default kubectl waits until the Pod is gone.", s1),
+    step("The kubelet sees the deletion and stops the container. The default grace period is 30 seconds.", s2),
+    step("After the Pod is gone, delete can return. A Deployment still wants 3 replicas, so the ReplicaSet controller notices the gap.", s3),
+    step("A replacement Pod is created and waits for the scheduler. That replacement is not part of the delete output.", s4),
     step("The new Pod starts. Deleting one Pod does not shrink a Deployment.", s5),
   ];
 }
@@ -399,12 +396,9 @@ function scaleStory() {
         },
       ],
     }),
-    [
-      { from: "scheduler", to: "node-a", label: "bind" },
-      { from: "scheduler", to: "node-b", label: "bind" },
-    ],
-    ["scheduler", "node-a", "node-b"],
-    { control: { scheduler: "Placed the new Pods" } },
+    [{ from: "scheduler", to: "api", label: "bind Pods" }],
+    ["scheduler", "api", "node-a", "node-b"],
+    { control: { scheduler: "Binding through the API server" } },
   );
   const s5 = withLinks(
     patch(s4, {
@@ -424,8 +418,8 @@ function scaleStory() {
     step("scale sends a new replica count to the API server.", s1),
     step("etcd stores the new desired size. The controller compares it with reality.", s2),
     step("Two extra Pods are created because the Deployment asked for 5.", s3),
-    step("The scheduler places them, and each kubelet starts a container.", s4),
-    step("All 5 Pods are Ready. Scale down would stop extra Pods the same way.", s5),
+    step("The scheduler binds the new Pods through the API server, and each kubelet starts a container.", s4),
+    step("scale already returned when the replica count was saved. The cluster then brings the new Pods to Ready. Scale down removes extra Pods the same way.", s5),
   ];
 }
 
@@ -453,7 +447,7 @@ function setImageStory() {
       ),
       banner: "One new Pod up, one old Pod leaving",
     }),
-    [{ from: "controller", to: "scheduler", label: "roll one Pod" }],
+    [{ from: "controller", to: "api", label: "create new Pod" }],
     ["controller", "node-b"],
   );
   const s4 = withLinks(
@@ -475,7 +469,7 @@ function setImageStory() {
         },
       ],
     }),
-    [{ from: "scheduler", to: "node-a", label: "bind new Pod" }],
+    [{ from: "scheduler", to: "api", label: "bind new Pod" }],
     ["node-a", "node-b"],
   );
   const s5 = withLinks(
@@ -503,7 +497,7 @@ function setImageStory() {
     step("The deployment controller starts a rolling update with a new ReplicaSet.", s2),
     step("A new Pod starts, then an old Pod is stopped, so the app stays available.", s3),
     step("The roll continues one Pod at a time across the nodes.", s4),
-    step("Every replica now runs the new image.", s5),
+    step("set image returned when the template changed. The rollout then replaces Pods until every replica runs the new image. Use rollout status to wait.", s5),
   ];
 }
 
@@ -583,7 +577,7 @@ function rolloutUndoStory() {
   return [
     step("rollout undo asks the API server to restore the previous Deployment revision.", s1),
     step("The controller scales the old ReplicaSet up and the new one down.", s2),
-    step("Pods return to the previous image. This is the usual fix after a bad release.", s3),
+    step("undo returns after the Deployment template is restored. The controller then rolls Pods back to the previous image.", s3),
   ];
 }
 
@@ -627,8 +621,8 @@ function rolloutRestartStory() {
           : item,
       ),
     }),
-    [{ from: "controller", to: "scheduler", label: "replace Pods" }],
-    ["controller"],
+    [{ from: "controller", to: "api", label: "create replacement" }],
+    ["controller", "api"],
     { control: { controller: "Rolling restart" } },
   );
   const s3 = withLinks(
@@ -652,7 +646,7 @@ function rolloutRestartStory() {
   return [
     step("rollout restart marks the Pod template so Kubernetes replaces every Pod.", s1),
     step("The controller rolls new Pods out, even though the image did not change.", s2),
-    step("You get fresh containers, which is handy after a ConfigMap or Secret change.", s3),
+    step("restart returns after the template annotation is saved. The rolling replacement then gives you fresh containers, which picks up ConfigMap or Secret values that were set as environment variables.", s3),
   ];
 }
 
@@ -787,9 +781,9 @@ function eventsStory() {
     ["you"],
   );
   return [
-    step("get events asks the API server for the cluster's recent notes.", s1),
-    step("Controllers and kubelets write Events when they schedule, pull, or fail.", s2),
-    step("The list is the fastest way to see why a Pod is stuck.", s3),
+    step("kubectl events asks the API server for recent Events in the current namespace.", s1),
+    step("Controllers and kubelets write Events when they schedule, pull, or fail. The API server keeps them for a limited time, 1 hour by default.", s2),
+    step("The list is the fastest way to see why a Pod is stuck. kubectl get events still works, and the dedicated events command is the one the kubectl reference documents.", s3),
   ];
 }
 
@@ -877,7 +871,7 @@ function exposeStory() {
   );
   const s3 = withLinks(
     patch(s2, {
-      extras: [{ id: "svc", title: "Service web", detail: "Endpoints: 3 Ready Pods" }],
+      extras: [{ id: "svc", title: "Service web", detail: "EndpointSlice: 3 Ready Pods" }],
       banner: "kube-proxy sends Service traffic to the Pods",
     }),
     [
@@ -888,8 +882,8 @@ function exposeStory() {
   );
   return [
     step("expose creates a Service that selects the Pods of a Deployment.", s1),
-    step("The API server stores the Service, and the endpoints controller looks up matching Pods.", s2),
-    step("Ready Pods become Service endpoints, so traffic to the Service reaches the app.", s3),
+    step("The API server stores the Service, and the endpoint slice controller records matching Pods in EndpointSlices.", s2),
+    step("kube-proxy uses those EndpointSlices to send Service traffic to the Pods. expose itself returns when the Service is created.", s3),
   ];
 }
 
@@ -920,21 +914,21 @@ function endpointsStory() {
   });
   const s1 = withLinks(
     patch(start, { you: "Checking Service backends" }),
-    [{ from: "you", to: "api", label: "GET endpoints" }],
+    [{ from: "you", to: "api", label: "GET endpointslices" }],
     ["you", "api", "svc"],
-    { control: { api: "Reading Endpoints" } },
+    { control: { api: "Reading EndpointSlices" } },
   );
   const s2 = withLinks(
     patch(s1, {
-      extras: [{ id: "svc", title: "Endpoints web", detail: "10.1.0.4, 10.1.0.5, 10.1.1.3" }],
+      extras: [{ id: "svc", title: "EndpointSlice web", detail: "10.1.0.4, 10.1.0.5, 10.1.1.3" }],
       banner: "These Pod IPs are Ready to receive traffic",
     }),
     [{ from: "api", to: "you", label: "Pod IPs", reply: true }],
     ["web-2k4m", "web-9p1c", "web-7n3q"],
   );
   return [
-    step("get endpoints shows which Pod IPs sit behind a Service.", s1),
-    step("If this list is empty, the Service has nowhere to send traffic.", s2),
+    step("get endpointslices shows the backend addresses Kubernetes tracks for Services.", s1),
+    step("EndpointSlices are the source of truth for kube-proxy. The older Endpoints API has been deprecated since Kubernetes v1.33.", s2),
   ];
 }
 
@@ -960,8 +954,8 @@ function ingressStory() {
     ["ingress", "svc"],
   );
   return [
-    step("get ingress asks for the HTTP routes published into the cluster.", s1),
-    step("An Ingress sends a hostname to a Service, and the Service sends traffic to Pods.", s2),
+    step("get ingress lists Ingress objects. Listing them does not send any traffic.", s1),
+    step("An Ingress needs an Ingress controller to take effect. The controller sends a hostname to a Service, and the Service sends traffic to Pods.", s2),
   ];
 }
 
@@ -983,14 +977,14 @@ function configMapStory() {
     { control: { etcd: "ConfigMap saved" } },
   );
   const s3 = withLinks(
-    patch(s2, { you: "ConfigMap ready", banner: "A restart or new Pod is needed before the app sees a later change" }),
+    patch(s2, { you: "ConfigMap ready", banner: "Mounted ConfigMap files update later. Environment variables need a Pod restart." }),
     [{ from: "cm", to: "web-2k4m", label: "mounted later" }],
     ["cm", "web-2k4m"],
   );
   return [
     step("create configmap sends plain configuration to the API server.", s1),
     step("The ConfigMap is stored in etcd, separate from the container image.", s2),
-    step("Pods can use those keys as files or environment variables.", s3),
+    step("Pods can mount those keys as files or read them as environment variables. A mounted volume is updated after the kubelet syncs. Environment variables stay unchanged until the Pod is recreated.", s3),
   ];
 }
 
@@ -1005,7 +999,7 @@ function secretStory() {
   const s2 = withLinks(
     patch(s1, {
       extras: [{ id: "secret", title: "Secret db-pass", detail: "password stored" }],
-      banner: "Secrets are access-controlled. Treat them as sensitive.",
+      banner: "Secret values are base64-encoded. They are not encrypted at rest unless the cluster enables encryption.",
     }),
     [{ from: "api", to: "etcd", label: "store Secret" }],
     ["etcd", "secret"],
@@ -1018,7 +1012,7 @@ function secretStory() {
   );
   return [
     step("create secret stores sensitive values through the API server.", s1),
-    step("The Secret is saved in etcd and protected by cluster access rules.", s2),
+    step("The Secret is saved in etcd. RBAC controls who can read it. Base64 is encoding, not encryption.", s2),
     step("A Pod can mount the Secret without baking the password into the image.", s3),
   ];
 }
@@ -1065,9 +1059,9 @@ function pvcStory() {
       ],
       banner: "The claim found a matching volume",
     }),
-    [{ from: "pvc", to: "pv", label: "bind" }],
-    ["pvc", "pv", "controller"],
-    { control: { controller: "Bound the claim" } },
+    [{ from: "api", to: "you", label: "stored Bound status", reply: true }],
+    ["pvc", "pv"],
+    { control: { api: "Returning the stored claim" } },
   );
   const s3 = withLinks(
     patch(s2, { you: "Claim is Bound" }),
@@ -1075,9 +1069,9 @@ function pvcStory() {
     ["you"],
   );
   return [
-    step("get pvc shows the storage requests made by this namespace.", s1),
-    step("A controller binds a claim to a PersistentVolume that fits.", s2),
-    step("Once Bound, a Pod can mount the claim and keep data after the Pod is replaced.", s3),
+    step("get pvc lists the storage requests in this namespace. The command only reads.", s1),
+    step("A Bound claim was already matched to a PersistentVolume by the control plane. get pvc does not create that binding.", s2),
+    step("A Pod mounts the claim. The volume can outlive the Pod, depending on the reclaim policy.", s3),
   ];
 }
 
@@ -1091,15 +1085,12 @@ function getNodesStory() {
   );
   const s2 = withLinks(
     patch(s1, { you: "Both nodes Ready", banner: "Node status comes from kubelet heartbeats" }),
-    [
-      { from: "node-a", to: "api", label: "heartbeat", reply: true },
-      { from: "node-b", to: "api", label: "heartbeat", reply: true },
-    ],
+    [{ from: "api", to: "you", label: "node list", reply: true }],
     ["node-a", "node-b"],
   );
   return [
     step("get nodes asks the API server for every machine in the cluster.", s1),
-    step("Ready means the kubelet is checking in and the node can accept work.", s2),
+    step("get nodes reads Node status already stored in the API. Ready means the kubelet's recent heartbeat was accepted. The command does not query the kubelets live.", s2),
   ];
 }
 
@@ -1157,8 +1148,8 @@ function drainStory() {
       ],
       banner: "Replacement Pods need a different node",
     }),
-    [{ from: "controller", to: "scheduler", label: "replace Pods" }],
-    ["controller", "scheduler"],
+    [{ from: "controller", to: "api", label: "create replacements" }],
+    ["controller", "api"],
     { control: { controller: "Restoring 3 replicas" } },
   );
   const s4 = withLinks(
@@ -1179,15 +1170,15 @@ function drainStory() {
         },
       ],
     }),
-    [{ from: "scheduler", to: "node-b", label: "reschedule" }],
+    [{ from: "scheduler", to: "api", label: "bind to node-b" }],
     ["node-b", "scheduler"],
     { control: { scheduler: "Placed Pods on node-b" } },
   );
   return [
     step("drain first cordons the node so no new Pods land there.", s1),
     step("It then evicts the Pods, and the kubelet stops those containers.", s2),
-    step("The Deployment controller creates replacements for the missing replicas.", s3),
-    step("The scheduler places those Pods on another node. The drained node is empty and still cordoned.", s4),
+    step("The ReplicaSet controller creates replacement Pods for the missing replicas.", s3),
+    step("The scheduler binds those Pods through the API server onto another node. drain returns after the evicted Pods are gone. The drained node stays cordoned.", s4),
   ];
 }
 
@@ -1297,7 +1288,7 @@ function getNsStory() {
   );
   return [
     step("get namespaces asks the API server for every namespace.", s1),
-    step("Most namespaced commands use default unless you pass -n.", s2),
+    step("A new cluster starts with default, kube-system, kube-public, and kube-node-lease. Most namespaced commands use default unless you pass -n.", s2),
   ];
 }
 
@@ -1429,7 +1420,7 @@ export const commands = [
     flags: [{ flag: "--no-headers", text: "Hide the column titles." }],
     example: "kubectl config get-contexts",
     aliases: ["kubectl config get-contexts"],
-    output: ["CURRENT   NAME   CLUSTER", "          dev    dev-cluster", "*         prod   prod-cluster"],
+    output: ["CURRENT   NAME   CLUSTER        AUTHINFO    NAMESPACE", "          dev    dev-cluster    dev-user    default", "*         prod   prod-cluster   prod-user   default"],
     steps: contextsStory(),
   },
   {
@@ -1449,11 +1440,11 @@ export const commands = [
     category: "basics",
     name: "kubectl cluster-info",
     syntax: "kubectl cluster-info [flags]",
-    summary: "Shows the addresses of the control plane and checks that the cluster answers.",
+    summary: "Prints the control plane address and services labeled kubernetes.io/cluster-service=true.",
     flags: [{ flag: "--kubeconfig", text: "Use a kubeconfig file other than the default." }],
     example: "kubectl cluster-info",
     aliases: ["kubectl cluster-info"],
-    output: ["Kubernetes control plane is running at https://prod.example:6443", "CoreDNS is running at https://prod.example:6443/api/v1/namespaces/kube-system/services/kube-dns:dns/proxy"],
+    output: ["Kubernetes control plane is running at https://prod.example:6443", "CoreDNS is running at https://prod.example:6443/api/v1/namespaces/kube-system/services/kube-dns:dns/proxy", "", "To further debug and diagnose cluster problems, use 'kubectl cluster-info dump'."],
     steps: clusterInfoStory(),
   },
   {
@@ -1461,11 +1452,11 @@ export const commands = [
     category: "basics",
     name: "kubectl version",
     syntax: "kubectl version [flags]",
-    summary: "Prints the kubectl version and the version of the cluster API server.",
-    flags: [{ flag: "--client", text: "Show only the local kubectl version." }],
+    summary: "Prints the kubectl version, the bundled Kustomize version, and the API server version.",
+    flags: [{ flag: "--client", text: "Show the local kubectl and Kustomize versions. No server is required." }],
     example: "kubectl version",
     aliases: ["kubectl version"],
-    output: ["Client Version: v1.32.0", "Server Version: v1.32.0"],
+    output: ["Client Version: v1.38.0", "Kustomize Version: v5.8.3", "Server Version: v1.38.0"],
     steps: versionStory(),
   },
   {
@@ -1473,11 +1464,13 @@ export const commands = [
     category: "workloads",
     name: "kubectl apply",
     syntax: "kubectl apply -f FILENAME [flags]",
-    summary: "Creates or updates objects from a YAML or JSON file.",
+    summary: "Creates a resource if it does not exist, or patches it from a YAML or JSON file. apply returns when the API server accepts the change.",
     flags: [
       { flag: "-f, --filename", text: "File, folder, or URL to apply." },
       { flag: "-n, --namespace", text: "Apply into a namespace." },
       { flag: "--dry-run=client", text: "Preview the object without sending it." },
+      { flag: "--server-side", text: "Apply on the server and track field ownership there." },
+      { flag: "-k, --kustomize", text: "Apply a directory that contains kustomization.yaml." },
     ],
     example: "kubectl apply -f web-deploy.yaml",
     aliases: ["kubectl apply", "kubectl apply -f"],
@@ -1505,11 +1498,12 @@ export const commands = [
     category: "workloads",
     name: "kubectl run",
     syntax: "kubectl run NAME --image=IMAGE [flags]",
-    summary: "Starts a single Pod. Handy for a quick test, not for a lasting app.",
+    summary: "Creates one Pod. The default restart policy is Always, so the kubelet restarts the container if it exits.",
     flags: [
       { flag: "--image", text: "Container image to run." },
       { flag: "-it", text: "Attach an interactive terminal." },
-      { flag: "--rm", text: "Delete the Pod when the session ends." },
+      { flag: "--rm", text: "Delete the Pod after it exits. Only valid when attaching, with --attach or -i." },
+      { flag: "--restart", text: "Restart policy: Always, OnFailure, or Never. Default is Always." },
     ],
     example: "kubectl run nginx --image=nginx",
     aliases: ["kubectl run"],
@@ -1521,15 +1515,16 @@ export const commands = [
     category: "workloads",
     name: "kubectl delete",
     syntax: "kubectl delete TYPE NAME [flags]",
-    summary: "Removes an object. A Deployment will replace a deleted Pod.",
+    summary: "Removes an object. delete waits until the object is gone. If a Deployment owns a deleted Pod, the Deployment creates a replacement.",
     flags: [
       { flag: "-f, --filename", text: "Delete the objects named in a file." },
-      { flag: "--grace-period", text: "Seconds to wait before force removal." },
-      { flag: "--force", text: "Delete immediately. Use with care." },
+      { flag: "--grace-period", text: "Seconds to wait for a graceful stop. Use 0 only together with --force." },
+      { flag: "--force", text: "Remove the object from the API immediately and skip graceful deletion." },
+      { flag: "--now", text: "Ask for immediate shutdown. Same as --grace-period=1." },
     ],
     example: "kubectl delete pod web-7n3q",
     aliases: ["kubectl delete", "kubectl delete pod"],
-    output: ["pod \"web-7n3q\" deleted", "deployment/web replaced it with web-4h2p"],
+    output: ["pod \"web-7n3q\" deleted"],
     steps: deleteStory(),
   },
   {
@@ -1537,7 +1532,7 @@ export const commands = [
     category: "workloads",
     name: "kubectl scale",
     syntax: "kubectl scale TYPE/NAME --replicas=COUNT",
-    summary: "Changes how many Pods a Deployment or ReplicaSet should keep.",
+    summary: "Sets the replica count for a Deployment, ReplicaSet, ReplicationController, or StatefulSet.",
     flags: [
       { flag: "--replicas", text: "The new desired count." },
       { flag: "--current-replicas", text: "Only scale if the current count matches." },
@@ -1553,7 +1548,10 @@ export const commands = [
     name: "kubectl set image",
     syntax: "kubectl set image TYPE/NAME CONTAINER=IMAGE",
     summary: "Updates a container image and starts a rolling update.",
-    flags: [{ flag: "--record", text: "Deprecated. History is kept by the Deployment itself." }],
+    flags: [
+      { flag: "--dry-run=client", text: "Show the change without sending it." },
+      { flag: "-o, --output", text: "Print the updated object instead of the short status line." },
+    ],
     example: "kubectl set image deployment/web nginx=nginx:1.28",
     aliases: ["kubectl set image"],
     output: ["deployment.apps/web image updated"],
@@ -1673,16 +1671,18 @@ export const commands = [
   {
     id: "events",
     category: "debug",
-    name: "kubectl get events",
-    syntax: "kubectl get events [flags]",
-    summary: "Lists recent cluster events, which often explain a stuck Pod.",
+    name: "kubectl events",
+    syntax: "kubectl events [flags]",
+    summary: "Lists recent Events, which often explain a stuck Pod. Events expire, 1 hour by default.",
     flags: [
-      { flag: "--sort-by=.lastTimestamp", text: "Show the newest events last." },
-      { flag: "-n, --namespace", text: "Limit events to one namespace." },
+      { flag: "--for", text: "Show Events for one object, such as pod/web-2k4m." },
+      { flag: "--types", text: "Limit the list to Normal, Warning, or both." },
+      { flag: "-w, --watch", text: "Keep watching for new Events." },
+      { flag: "-A, --all-namespaces", text: "List Events from every namespace." },
     ],
-    example: "kubectl get events --sort-by=.lastTimestamp",
-    aliases: ["kubectl get events"],
-    output: ["LAST SEEN   TYPE     REASON      OBJECT         MESSAGE", "12s         Normal   Scheduled   pod/web-2k4m   Successfully assigned default/web-2k4m to node-a", "10s         Normal   Pulled      pod/web-2k4m   Container image already present", "9s          Normal   Started     pod/web-2k4m   Started container nginx"],
+    example: "kubectl events",
+    aliases: ["kubectl events", "kubectl get events"],
+    output: ["LAST SEEN   TYPE     REASON      OBJECT         MESSAGE", "12s         Normal   Scheduled   Pod/web-2k4m   Successfully assigned default/web-2k4m to node-a", "10s         Normal   Pulled      Pod/web-2k4m   Container image \"nginx:1.27\" already present on machine", "9s          Normal   Started     Pod/web-2k4m   Started container nginx"],
     steps: eventsStory(),
   },
   {
@@ -1693,24 +1693,27 @@ export const commands = [
     summary: "Adds a helper container so you can debug a Pod that lacks tools.",
     flags: [
       { flag: "--image", text: "Image for the ephemeral debug container." },
-      { flag: "--target", text: "Share process namespace with this container." },
+      { flag: "--target", text: "Target processes in this container when adding an ephemeral container." },
       { flag: "-it", text: "Attach to the debug container." },
     ],
     example: "kubectl debug -it web-2k4m --image=busybox:1.36",
     aliases: ["kubectl debug"],
-    output: ["Targeting container nginx.", "Defaulting debug container name to debugger-xk2p.", "/ #"],
+    output: ["Defaulting debug container name to debugger-xk2p.", "All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.", "If you don't see a command prompt, try pressing enter.", "/ #"],
     steps: debugStory(),
   },
   {
     id: "cp",
     category: "debug",
     name: "kubectl cp",
-    syntax: "kubectl cp POD:PATH LOCALPATH",
-    summary: "Copies files between your machine and a container.",
-    flags: [{ flag: "-c, --container", text: "Copy from a specific container." }],
+    syntax: "kubectl cp <file-spec-src> <file-spec-dest>",
+    summary: "Copies files between your machine and a container. The container image must include tar.",
+    flags: [
+      { flag: "-c, --container", text: "Copy from a specific container." },
+      { flag: "--no-preserve", text: "Do not keep the copied file's ownership and permissions." },
+    ],
     example: "kubectl cp web-2k4m:/etc/nginx/nginx.conf ./nginx.conf",
     aliases: ["kubectl cp"],
-    output: ["copied web-2k4m:/etc/nginx/nginx.conf to ./nginx.conf"],
+    output: ["No output. A successful copy leaves the file at ./nginx.conf."],
     steps: cpStory(),
   },
   {
@@ -1722,7 +1725,7 @@ export const commands = [
     flags: [
       { flag: "--port", text: "Port the Service listens on." },
       { flag: "--target-port", text: "Port on the Pod. Defaults to --port." },
-      { flag: "--type", text: "ClusterIP, NodePort, or LoadBalancer." },
+      { flag: "--type", text: "ClusterIP, NodePort, LoadBalancer, or ExternalName. Default is ClusterIP." },
     ],
     example: "kubectl expose deployment web --port=80 --target-port=80",
     aliases: ["kubectl expose"],
@@ -1741,19 +1744,22 @@ export const commands = [
     ],
     example: "kubectl get svc",
     aliases: ["kubectl get svc", "kubectl get services", "kubectl get service"],
-    output: ["NAME         TYPE        CLUSTER-IP    PORT(S)", "kubernetes   ClusterIP   10.96.0.1     443/TCP", "web          ClusterIP   10.96.0.12    80/TCP"],
+    output: ["NAME         TYPE        CLUSTER-IP   EXTERNAL-IP   PORT(S)   AGE", "kubernetes   ClusterIP   10.96.0.1                  443/TCP   20d", "web          ClusterIP   10.96.0.12                 80/TCP    12m"],
     steps: getSvcStory(),
   },
   {
     id: "get-endpoints",
     category: "network",
-    name: "kubectl get endpoints",
-    syntax: "kubectl get endpoints [NAME]",
-    summary: "Shows the Pod IPs currently behind a Service.",
-    flags: [{ flag: "-n, --namespace", text: "Look in one namespace." }],
-    example: "kubectl get endpoints web",
-    aliases: ["kubectl get endpoints", "kubectl get ep"],
-    output: ["NAME   ENDPOINTS", "web    10.1.0.4:80,10.1.0.5:80,10.1.1.3:80"],
+    name: "kubectl get endpointslices",
+    syntax: "kubectl get endpointslices [flags]",
+    summary: "Shows EndpointSlices, the backend addresses kube-proxy uses for Services. The older Endpoints API has been deprecated since Kubernetes v1.33.",
+    flags: [
+      { flag: "-l, --selector", text: "Filter slices, for example kubernetes.io/service-name=web." },
+      { flag: "-n, --namespace", text: "Look in one namespace." },
+    ],
+    example: "kubectl get endpointslices -l kubernetes.io/service-name=web",
+    aliases: ["kubectl get endpointslices", "kubectl get endpointslice", "kubectl get endpoints", "kubectl get ep"],
+    output: ["NAME       ADDRESSTYPE   PORTS   ENDPOINTS                    AGE", "web-7k2p   IPv4          80      10.1.0.4,10.1.0.5,10.1.1.3   12m"],
     steps: endpointsStory(),
   },
   {
@@ -1761,11 +1767,11 @@ export const commands = [
     category: "network",
     name: "kubectl get ingress",
     syntax: "kubectl get ingress [NAME]",
-    summary: "Lists HTTP routes that send hostnames to Services.",
+    summary: "Lists Ingress rules. An Ingress controller must be installed before those rules route traffic.",
     flags: [{ flag: "-n, --namespace", text: "Look in one namespace." }],
     example: "kubectl get ingress",
     aliases: ["kubectl get ingress", "kubectl get ing"],
-    output: ["NAME   CLASS   HOSTS              ADDRESS        PORTS", "web    nginx   web.example.com    203.0.113.10   80"],
+    output: ["NAME   CLASS   HOSTS             ADDRESS        PORTS   AGE", "web    nginx   web.example.com   203.0.113.10   80      12m"],
     steps: ingressStory(),
   },
   {
@@ -1788,7 +1794,7 @@ export const commands = [
     category: "config",
     name: "kubectl create secret",
     syntax: "kubectl create secret generic NAME --from-literal=KEY=VALUE",
-    summary: "Stores sensitive values for Pods to mount or read as environment variables.",
+    summary: "Stores sensitive values. Secret data is base64-encoded, and it is not encrypted at rest unless the cluster enables encryption.",
     flags: [
       { flag: "generic", text: "Create an opaque Secret from files or literals." },
       { flag: "--from-literal", text: "Add one secret key." },
@@ -1804,10 +1810,10 @@ export const commands = [
     name: "kubectl get pv",
     syntax: "kubectl get pv [NAME]",
     summary: "Lists PersistentVolumes, the cluster's storage units.",
-    flags: [{ flag: "-o wide", text: "Show claim and storage class details." }],
+    flags: [{ flag: "-o wide", text: "Show the volume's extra details." }],
     example: "kubectl get pv",
     aliases: ["kubectl get pv", "kubectl get persistentvolumes"],
-    output: ["NAME      CAPACITY   ACCESS MODES   STATUS      CLAIM", "pv-data   5Gi        RWO            Available"],
+    output: ["NAME      CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS      CLAIM   STORAGECLASS   VOLUMEATTRIBUTESCLASS   REASON   AGE", "pv-data   5Gi        RWO            Retain           Available           standard                                20d"],
     steps: pvStory(),
   },
   {
@@ -1819,7 +1825,7 @@ export const commands = [
     flags: [{ flag: "-n, --namespace", text: "Look in one namespace." }],
     example: "kubectl get pvc",
     aliases: ["kubectl get pvc", "kubectl get persistentvolumeclaims"],
-    output: ["NAME   STATUS   VOLUME    CAPACITY", "data   Bound    pv-data   5Gi"],
+    output: ["NAME   STATUS   VOLUME    CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE", "data   Bound    pv-data   5Gi        RWO            standard                               12m"],
     steps: pvcStory(),
   },
   {
@@ -1834,7 +1840,7 @@ export const commands = [
     ],
     example: "kubectl get nodes",
     aliases: ["kubectl get nodes", "kubectl get node", "kubectl get no"],
-    output: ["NAME     STATUS   ROLES    AGE   VERSION", "node-a   Ready    <none>   20d   v1.32.0", "node-b   Ready    <none>   20d   v1.32.0"],
+    output: ["NAME     STATUS   ROLES    AGE   VERSION", "node-a   Ready    <none>   20d   v1.38.0", "node-b   Ready    <none>   20d   v1.38.0"],
     steps: getNodesStory(),
   },
   {
@@ -1856,13 +1862,13 @@ export const commands = [
     syntax: "kubectl drain NODE [flags]",
     summary: "Cordons a node and evicts its Pods so you can maintain the machine.",
     flags: [
-      { flag: "--ignore-daemonsets", text: "Leave DaemonSet Pods in place. Usually required." },
-      { flag: "--delete-emptydir-data", text: "Allow eviction of Pods that use emptyDir." },
-      { flag: "--force", text: "Also evict Pods that are not managed by a controller." },
+      { flag: "--ignore-daemonsets", text: "Required when DaemonSet Pods are present. drain still leaves those Pods running." },
+      { flag: "--delete-emptydir-data", text: "Continue even if Pods use emptyDir, whose data is deleted with the Pod." },
+      { flag: "--force", text: "Continue even if some Pods are not managed by a controller." },
     ],
     example: "kubectl drain node-a --ignore-daemonsets",
     aliases: ["kubectl drain"],
-    output: ["node/node-a cordoned", "evicting pod default/web-2k4m", "evicting pod default/web-9p1c", "node/node-a drained"],
+    output: ["node/node-a cordoned", "pod/web-2k4m evicted", "pod/web-9p1c evicted", "node/node-a drained"],
     steps: drainStory(),
   },
   {
@@ -1917,7 +1923,7 @@ export const commands = [
     flags: [{ flag: "--show-labels", text: "Print namespace labels." }],
     example: "kubectl get namespaces",
     aliases: ["kubectl get namespaces", "kubectl get ns", "kubectl get namespace"],
-    output: ["NAME          STATUS   AGE", "default       Active   20d", "kube-system   Active   20d"],
+    output: ["NAME              STATUS   AGE", "default           Active   20d", "kube-node-lease   Active   20d", "kube-public       Active   20d", "kube-system       Active   20d"],
     steps: getNsStory(),
   },
   {

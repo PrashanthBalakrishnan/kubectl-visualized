@@ -561,6 +561,12 @@ a {
   color: var(--text);
 }
 
+.result pre {
+  overflow-x: auto;
+  white-space: pre;
+  word-break: normal;
+}
+
 .learned {
   margin: 10px 0 0;
   color: var(--cyan-soft);

@@ -39,6 +39,8 @@ const samples = [
   ["kubectl get pods", "get"],
   ["kubectl get svc", "get-svc"],
   ["kubectl get events", "events"],
+  ["kubectl events", "events"],
+  ["kubectl get endpointslices -l kubernetes.io/service-name=web", "get-endpoints"],
   ["kubectl apply -f web-deploy.yaml", "apply"],
   ["kubectl drain node-a --ignore-daemonsets", "drain"],
 ];
