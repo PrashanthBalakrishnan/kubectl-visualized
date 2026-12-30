@@ -20,10 +20,24 @@ async function checkViewport(name, width, height) {
   if (count !== commands.length) failures.push(`${name}: listed ${count}, expected ${commands.length}`);
 
   const startTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  const startToggle = await page.locator("[data-theme-toggle]").evaluate((button) => ({
+    label: button.getAttribute("aria-label"),
+    text: button.textContent.trim(),
+    icon: Boolean(button.querySelector("svg")),
+  }));
+  if (startToggle.text) failures.push(`${name}: theme toggle still shows text "${startToggle.text}"`);
+  if (!startToggle.icon) failures.push(`${name}: theme toggle is missing an icon`);
+  if (startToggle.label !== (startTheme === "dark" ? "Switch to light mode" : "Switch to dark mode")) {
+    failures.push(`${name}: theme toggle label was ${startToggle.label}`);
+  }
   await page.locator("[data-theme-toggle]").click();
   const toggledTheme = await page.evaluate(() => document.documentElement.dataset.theme);
   if (!toggledTheme || toggledTheme === startTheme) {
     failures.push(`${name}: theme toggle did not change data-theme`);
+  }
+  const toggledLabel = await page.locator("[data-theme-toggle]").getAttribute("aria-label");
+  if (toggledLabel !== (toggledTheme === "dark" ? "Switch to light mode" : "Switch to dark mode")) {
+    failures.push(`${name}: theme toggle label after click was ${toggledLabel}`);
   }
   await page.waitForSelector(".sequence-stage .sequence");
   if (!(await page.locator(".sequence-stage .sequence").count())) {
@@ -34,6 +48,16 @@ async function checkViewport(name, width, height) {
   const persistedTheme = await page.evaluate(() => document.documentElement.dataset.theme);
   if (persistedTheme !== toggledTheme) {
     failures.push(`${name}: theme ${toggledTheme} did not survive reload`);
+  }
+  const persistedToggle = await page.locator("[data-theme-toggle]").evaluate((button) => ({
+    label: button.getAttribute("aria-label"),
+    text: button.textContent.trim(),
+    icon: Boolean(button.querySelector("svg")),
+  }));
+  if (persistedToggle.text) failures.push(`${name}: theme toggle text returned after reload`);
+  if (!persistedToggle.icon) failures.push(`${name}: theme toggle icon missing after reload`);
+  if (persistedToggle.label !== (persistedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode")) {
+    failures.push(`${name}: theme toggle label after reload was ${persistedToggle.label}`);
   }
 
   await page.locator(".cmd").first().click();

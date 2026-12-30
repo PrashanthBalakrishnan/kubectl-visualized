@@ -30,8 +30,16 @@ function currentTheme() {
 
 function themeToggleCopy(theme) {
   return theme === "dark"
-    ? { text: "Light mode", label: "Switch to light mode" }
-    : { text: "Dark mode", label: "Switch to dark mode" };
+    ? { icon: sunIcon(), label: "Switch to light mode" }
+    : { icon: moonIcon(), label: "Switch to dark mode" };
+}
+
+function moonIcon() {
+  return `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8.2 8.2 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2z"/></svg>`;
+}
+
+function sunIcon() {
+  return `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></svg>`;
 }
 
 function applyTheme(theme, { persist = false } = {}) {
@@ -44,7 +52,7 @@ function applyTheme(theme, { persist = false } = {}) {
   const button = app.querySelector("[data-theme-toggle]");
   if (button) {
     const copy = themeToggleCopy(next);
-    button.textContent = copy.text;
+    button.innerHTML = copy.icon;
     button.setAttribute("aria-label", copy.label);
     button.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
   }
@@ -305,7 +313,7 @@ function render() {
           <p>A calm guide to kubectl. Type a command and watch the API server, controllers, scheduler, kubelets, and Pods do the work.</p>
         </div>
         <div class="top-actions">
-          <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="${currentTheme() === "dark" ? "true" : "false"}" aria-label="${themeToggleCopy(currentTheme()).label}">${themeToggleCopy(currentTheme()).text}</button>
+          <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="${currentTheme() === "dark" ? "true" : "false"}" aria-label="${themeToggleCopy(currentTheme()).label}">${themeToggleCopy(currentTheme()).icon}</button>
           <div class="credit">From @PrashanthOps</div>
         </div>
       </header>
