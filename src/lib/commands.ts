@@ -1,12 +1,13 @@
-import { baseScene, emptyWorkloadScene, patch, pod, clone } from "./scene.js";
+import { baseScene, emptyWorkloadScene, patch, pod, clone } from "./scene";
+import type { Category, Command, CommandStep, Scene, SceneLink, ScenePatch } from "./types";
 
-const running = () => baseScene();
+const running = (): Scene => baseScene();
 
-function withLinks(scene, links, active, extras = {}) {
+function withLinks(scene: Scene, links: SceneLink[], active: string[], extras: ScenePatch = {}): Scene {
   return patch(scene, { links, active, ...extras });
 }
 
-function step(caption, scene) {
+function step(caption: string, scene: Scene): CommandStep {
   return { caption, scene };
 }
 
@@ -173,7 +174,7 @@ function contextsStory() {
   ];
 }
 
-function useContextStory() {
+function switchContextStory() {
   const start = patch(running(), {
     context: "dev",
     contexts: [
@@ -538,7 +539,7 @@ function rolloutStatusStory() {
     [{ from: "controller", to: "api", label: "status update" }],
     ["controller"],
   );
-  const done = setImageStory().at(-1).scene;
+  const done = setImageStory().at(-1)!.scene;
   const s3 = withLinks(
     patch(done, { you: "Rollout finished", banner: "deployment \"web\" successfully rolled out" }),
     [{ from: "api", to: "you", label: "successfully rolled out", reply: true }],
@@ -552,7 +553,7 @@ function rolloutStatusStory() {
 }
 
 function rolloutUndoStory() {
-  const current = setImageStory().at(-1).scene;
+  const current = setImageStory().at(-1)!.scene;
   const s1 = withLinks(
     patch(current, { you: "Rolling back", banner: "Current image is nginx:1.28" }),
     [{ from: "you", to: "api", label: "undo rollout" }],
@@ -1119,7 +1120,6 @@ function cordonStory() {
 }
 
 function drainStory() {
-  const start = running();
   const s1 = cordonStory()[1].scene;
   const s2 = withLinks(
     patch(s1, {
@@ -1366,7 +1366,7 @@ function getPodsNsStory() {
   ];
 }
 
-export const categories = [
+export const categories: Category[] = [
   { id: "all", label: "All" },
   { id: "basics", label: "Basics and context" },
   { id: "workloads", label: "Workloads" },
@@ -1377,7 +1377,7 @@ export const categories = [
   { id: "namespaces", label: "Namespaces" },
 ];
 
-export const commands = [
+export const commands: Command[] = [
   {
     id: "get",
     category: "basics",
@@ -1433,7 +1433,7 @@ export const commands = [
     example: "kubectl config use-context prod",
     aliases: ["kubectl config use-context", "kubectl config use-context prod"],
     output: ["Switched to context \"prod\"."],
-    steps: useContextStory(),
+    steps: switchContextStory(),
   },
   {
     id: "cluster-info",
@@ -1967,11 +1967,12 @@ export const commands = [
   },
 ];
 
-export function commandById(id) {
+export function commandById(id: string | null | undefined): Command | null {
+  if (!id) return null;
   return commands.find((command) => command.id === id) ?? null;
 }
 
-export function matchCommand(input) {
+export function matchCommand(input: string): Command | null {
   const text = input.trim().replace(/\s+/g, " ").toLowerCase();
   if (!text) return null;
   const ranked = commands
@@ -1985,6 +1986,6 @@ export function matchCommand(input) {
   return exact ?? null;
 }
 
-export function initialScene(command) {
+export function initialScene(command: Command): Scene {
   return clone(command.steps[0].scene);
 }

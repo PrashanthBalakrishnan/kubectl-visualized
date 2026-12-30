@@ -1,4 +1,16 @@
-function call(partial) {
+import type { Call, CallKind, HttpMessage } from "./types";
+
+type CallInput = {
+  kind?: CallKind;
+  learned?: string;
+  from: string;
+  to: string;
+  title: string;
+  request: HttpMessage;
+  response: HttpMessage;
+};
+
+function call(partial: CallInput): Call {
   return {
     kind: "request",
     learned: "",
@@ -6,11 +18,11 @@ function call(partial) {
   };
 }
 
-function http(method, path, body) {
+function http(method: string, path: string, body: string): HttpMessage {
   return { method, path, body };
 }
 
-export const calls = {
+export const calls: Record<string, Call[]> = {
   get: [
     call({
       from: "kubectl",
@@ -1058,6 +1070,6 @@ export const calls = {
 // create deployment reuses the apply journey after the first request.
 calls["create-deployment"] = [calls["create-deployment"][0], ...calls.apply.slice(1)];
 
-export function callFor(commandId, stepIndex) {
+export function callFor(commandId: string, stepIndex: number): Call | null {
   return calls[commandId]?.[stepIndex] ?? null;
 }

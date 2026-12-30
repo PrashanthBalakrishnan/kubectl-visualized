@@ -1,4 +1,12 @@
-export function pod(id, name, status, image, extra = {}) {
+import type { ClusterNode, Pod, Scene, ScenePatch } from "./types";
+
+export function pod(
+  id: string,
+  name: string,
+  status: string,
+  image: string,
+  extra: Partial<Pod> = {},
+): Pod {
   return {
     id,
     name,
@@ -10,7 +18,7 @@ export function pod(id, name, status, image, extra = {}) {
   };
 }
 
-export function node(id, name, pods, extra = {}) {
+export function node(id: string, name: string, pods: Pod[], extra: Partial<ClusterNode> = {}): ClusterNode {
   return {
     id,
     name,
@@ -24,7 +32,7 @@ export function node(id, name, pods, extra = {}) {
   };
 }
 
-export function baseScene() {
+export function baseScene(): Scene {
   return {
     context: "prod",
     namespace: "default",
@@ -51,21 +59,18 @@ export function baseScene() {
   };
 }
 
-export function emptyWorkloadScene() {
+export function emptyWorkloadScene(): Scene {
   const scene = baseScene();
-  scene.nodes = [
-    node("node-a", "node-a", []),
-    node("node-b", "node-b", []),
-  ];
+  scene.nodes = [node("node-a", "node-a", []), node("node-b", "node-b", [])];
   scene.banner = "No web Deployment yet";
   return scene;
 }
 
-export function clone(value) {
+export function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
-export function patch(scene, changes) {
+export function patch(scene: Scene, changes: ScenePatch): Scene {
   const next = clone(scene);
   if (changes.context) next.context = changes.context;
   if (changes.namespace) next.namespace = changes.namespace;
@@ -80,17 +85,17 @@ export function patch(scene, changes) {
   if (changes.nodes) next.nodes = changes.nodes;
   if (changes.node) {
     next.nodes = next.nodes.map((item) =>
-      item.id === changes.node.id ? { ...item, ...changes.node, pods: changes.node.pods ?? item.pods } : item,
+      item.id === changes.node?.id ? { ...item, ...changes.node, pods: changes.node.pods ?? item.pods } : item,
     );
   }
   return next;
 }
 
-export function setPods(scene, nodeId, pods) {
+export function setPods(scene: Scene, nodeId: string, pods: Pod[]): Scene {
   return patch(scene, { node: { id: nodeId, pods } });
 }
 
-export function findPod(scene, podId) {
+export function findPod(scene: Scene, podId: string): { node: ClusterNode; pod: Pod } | null {
   for (const item of scene.nodes) {
     const found = item.pods.find((entry) => entry.id === podId);
     if (found) return { node: item, pod: found };
