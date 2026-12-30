@@ -19,6 +19,23 @@ async function checkViewport(name, width, height) {
   const count = await page.locator(".cmd").count();
   if (count !== commands.length) failures.push(`${name}: listed ${count}, expected ${commands.length}`);
 
+  const startTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  await page.locator("[data-theme-toggle]").click();
+  const toggledTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  if (!toggledTheme || toggledTheme === startTheme) {
+    failures.push(`${name}: theme toggle did not change data-theme`);
+  }
+  await page.waitForSelector(".sequence-stage .sequence");
+  if (!(await page.locator(".sequence-stage .sequence").count())) {
+    failures.push(`${name}: sequence missing after theme toggle`);
+  }
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".cmd");
+  const persistedTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  if (persistedTheme !== toggledTheme) {
+    failures.push(`${name}: theme ${toggledTheme} did not survive reload`);
+  }
+
   await page.locator(".cmd").first().click();
   await page.waitForSelector(".sequence-stage .sequence");
   const diagram = await page.locator(".sequence-stage .sequence").count();

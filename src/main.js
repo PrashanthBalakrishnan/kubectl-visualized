@@ -22,6 +22,34 @@ const state = {
 
 const REQUEST_MS = 2200;
 const REPLY_MS = 2400;
+const THEME_KEY = "kubectl-theme";
+
+function currentTheme() {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
+function themeToggleCopy(theme) {
+  return theme === "dark"
+    ? { text: "Light mode", label: "Switch to light mode" }
+    : { text: "Dark mode", label: "Switch to dark mode" };
+}
+
+function applyTheme(theme, { persist = false } = {}) {
+  const next = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = next;
+  document.documentElement.style.colorScheme = next;
+  if (persist) localStorage.setItem(THEME_KEY, next);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = next === "dark" ? "#121a24" : "#f4f7f8";
+  const button = app.querySelector("[data-theme-toggle]");
+  if (button) {
+    const copy = themeToggleCopy(next);
+    button.textContent = copy.text;
+    button.setAttribute("aria-label", copy.label);
+    button.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+  }
+  mountSequence();
+}
 
 function escapeHtml(value) {
   return value
@@ -44,6 +72,19 @@ function filteredCommands() {
 
 function currentCommand() {
   return commandById(state.commandId);
+}
+
+function revealSelectedCommand() {
+  const selected = app.querySelector(".cmd.is-on");
+  if (!selected) return;
+  const list = app.querySelector(".cmd-list");
+  const sidebar = app.querySelector(".sidebar");
+  const scroller = list && list.scrollHeight > list.clientHeight + 1 ? list : sidebar;
+  if (!scroller) return;
+  const box = selected.getBoundingClientRect();
+  const frame = scroller.getBoundingClientRect();
+  if (box.top < frame.top) scroller.scrollTop -= frame.top - box.top + 6;
+  else if (box.bottom > frame.bottom) scroller.scrollTop += box.bottom - frame.bottom + 6;
 }
 
 function stopTimer() {
@@ -263,22 +304,25 @@ function render() {
           <h1>Kubernetes Commands, Visualized</h1>
           <p>A calm guide to kubectl. Type a command and watch the API server, controllers, scheduler, kubelets, and Pods do the work.</p>
         </div>
-        <div class="credit">From @PrashanthOps</div>
+        <div class="top-actions">
+          <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="${currentTheme() === "dark" ? "true" : "false"}" aria-label="${themeToggleCopy(currentTheme()).label}">${themeToggleCopy(currentTheme()).text}</button>
+          <div class="credit">From @PrashanthOps</div>
+        </div>
       </header>
 
-      <section class="terminal" aria-label="Practice terminal">
-        <div class="terminal-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> practice cluster · nothing here touches a real cluster</div>
+      <section class="terminal" aria-label="Practice commands">
+        <div class="terminal-bar">Practice commands. This page does not touch a real cluster.</div>
         <div class="terminal-body">
           ${state.history
             .slice(-8)
             .map((line) =>
               line.prompt
-                ? `<div class="term-line"><span class="prompt">visitor@learn:~$</span> ${escapeHtml(line.text)}</div>`
+                ? `<div class="term-line"><span class="prompt">Try</span> ${escapeHtml(line.text)}</div>`
                 : `<div class="term-line ${line.kind}">${escapeHtml(line.text)}</div>`,
             )
             .join("")}
           <form class="term-form" id="term-form">
-            <label class="prompt" for="term-input">visitor@learn:~$</label>
+            <label class="prompt" for="term-input">Try</label>
             <input id="term-input" name="command" autocomplete="off" spellcheck="false" placeholder="kubectl get pods" />
           </form>
         </div>
@@ -323,7 +367,7 @@ function render() {
             command
               ? `
             <p class="kicker">${escapeHtml(categories.find((item) => item.id === command.category)?.label ?? "")}</p>
-            <h2>${escapeHtml(command.syntax)}</h2>
+            <h2 class="syntax">${escapeHtml(command.syntax)}</h2>
             <p class="summary">${escapeHtml(command.summary)}</p>
             <div class="player${state.playing ? " is-playing" : ""}${showingReply ? " is-reply" : ""}">
               <div class="sequence-stage" aria-label="Command sequence"></div>
@@ -392,6 +436,7 @@ function render() {
   `;
 
   mountSequence();
+  revealSelectedCommand();
 
   const input = app.querySelector("#term-input");
   if (input && typed) input.value = typed;
@@ -434,6 +479,10 @@ function render() {
 
   app.querySelectorAll("[data-run]").forEach((button) => {
     button.addEventListener("click", () => runInput(button.dataset.run));
+  });
+
+  app.querySelector("[data-theme-toggle]")?.addEventListener("click", () => {
+    applyTheme(currentTheme() === "dark" ? "light" : "dark", { persist: true });
   });
 
   app.querySelector("[data-action=play]")?.addEventListener("click", () => {
@@ -495,6 +544,10 @@ function readHash() {
 }
 
 window.addEventListener("hashchange", readHash);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+  if (localStorage.getItem(THEME_KEY)) return;
+  applyTheme(event.matches ? "dark" : "light");
+});
 window.addEventListener("resize", () => {
   mountSequence();
 });

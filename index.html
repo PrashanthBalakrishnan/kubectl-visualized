@@ -8,7 +8,7 @@
       name="description"
       content="A friendly, visual guide to common kubectl commands. Watch what happens inside a Kubernetes cluster when each command runs."
     />
-    <meta name="theme-color" content="#07111f" />
+    <meta name="theme-color" content="#f4f7f8" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Kubernetes Commands, Visualized" />
     <meta
@@ -29,6 +29,18 @@
     <meta name="twitter:site" content="@PrashanthOps" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/styles.css" />
+    <script>
+      (() => {
+        const saved = localStorage.getItem("kubectl-theme");
+        const theme = saved === "light" || saved === "dark"
+          ? saved
+          : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.content = theme === "dark" ? "#121a24" : "#f4f7f8";
+      })();
+    </script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to commands</a>

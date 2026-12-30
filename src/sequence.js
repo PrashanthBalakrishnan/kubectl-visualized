@@ -1,17 +1,26 @@
 import { callFor } from "./calls.js";
 
 const LANES = {
-  kubectl: { label: "kubectl", color: "#3b9eff", group: "Beachhead" },
-  kubeconfig: { label: "kubeconfig", color: "#7dd3fc", group: "Beachhead" },
-  browser: { label: "browser", color: "#93c5fd", group: "Beachhead" },
-  api: { label: "API Server", color: "#f4f7fb", group: "Controller" },
-  etcd: { label: "etcd", color: "#3ddc84", group: "Controller" },
-  controllers: { label: "controllers", color: "#5eead4", group: "Controller" },
-  scheduler: { label: "scheduler", color: "#c084fc", group: "Controller" },
-  kubelet: { label: "kubelet", color: "#fb923c", group: "Worker" },
-  containerd: { label: "containerd", color: "#f87171", group: "Worker" },
-  metrics: { label: "metrics", color: "#fcd34d", group: "Worker" },
+  kubectl: { label: "kubectl", group: "You" },
+  kubeconfig: { label: "kubeconfig", group: "You" },
+  browser: { label: "browser", group: "You" },
+  api: { label: "API Server", group: "Control plane" },
+  etcd: { label: "etcd", group: "Control plane" },
+  controllers: { label: "controllers", group: "Control plane" },
+  scheduler: { label: "scheduler", group: "Control plane" },
+  kubelet: { label: "kubelet", group: "Worker node" },
+  containerd: { label: "containerd", group: "Worker node" },
+  metrics: { label: "metrics", group: "Worker node" },
 };
+
+function cssVar(name, fallback) {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+function laneColor(id) {
+  return cssVar(`--lane-${id}`, "#1d4f86");
+}
 
 const ORDER = ["kubectl", "kubeconfig", "browser", "api", "etcd", "controllers", "scheduler", "kubelet", "containerd", "metrics"];
 
@@ -53,7 +62,7 @@ export function messagesFor(command) {
         phase: "request",
         from,
         to,
-        label: shortLabel(call.title),
+        label: call.title,
         reply: true,
       });
       messages.push({
@@ -61,7 +70,7 @@ export function messagesFor(command) {
         phase: "reply",
         from,
         to,
-        label: shortLabel(call.response.method, 22),
+        label: call.response.method,
         reply: true,
       });
     } else {
@@ -70,7 +79,7 @@ export function messagesFor(command) {
         phase: "request",
         from,
         to,
-        label: shortLabel(call.title),
+        label: call.title,
         reply: false,
       });
       messages.push({
@@ -78,7 +87,7 @@ export function messagesFor(command) {
         phase: "reply",
         from: to,
         to: from,
-        label: shortLabel(call.response.method, 22),
+        label: call.response.method,
         reply: true,
       });
     }
@@ -137,8 +146,8 @@ export function renderSequence(host, command, { step = 0, phase = "request", int
   const messages = messagesFor(command);
   const width = Math.max(host.clientWidth || 640, lanes.length * 108);
   const laneWidth = width / lanes.length;
-  const top = 28;
-  const rowHeight = 36;
+  const top = 30;
+  const rowHeight = 40;
   const visible = messages.filter((message) => complete || messageVisible(message, step, phase, intro));
   const height = top + Math.max(visible.length, 4) * rowHeight + 28;
   const xOf = (id) => lanes.indexOf(id) * laneWidth + laneWidth / 2;
@@ -154,7 +163,7 @@ export function renderSequence(host, command, { step = 0, phase = "request", int
   const groupHead = groups
     .map((group) => {
       const w = group.ids.length * laneWidth;
-      return `<div class="seq-group" style="width:${w - 12}px">${group.name}</div>`;
+      return `<div class="seq-group" style="width:${w - 12}px" title="${escapeXml(group.name)}">${group.name}</div>`;
     })
     .join("");
 
@@ -162,14 +171,15 @@ export function renderSequence(host, command, { step = 0, phase = "request", int
     .map((id) => {
       const meta = LANES[id];
       const active = visible.some((message) => message === visible[visible.length - 1] && (message.from === id || message.to === id));
-      return `<div class="seq-lane${active ? " is-active" : ""}" style="width:${laneWidth - 12}px;color:${meta.color};border-color:${meta.color}">${meta.label}</div>`;
+      const color = laneColor(id);
+      return `<div class="seq-lane${active ? " is-active" : ""}" style="width:${laneWidth - 12}px;color:${color};border-color:${color}" title="${escapeXml(meta.label)}">${meta.label}</div>`;
     })
     .join("");
 
   const laneSvg = lanes
     .map((id, index) => {
       const x = index * laneWidth + laneWidth / 2;
-      return `<line x1="${x}" y1="0" x2="${x}" y2="${height - 8}" stroke="#1d4f86" stroke-width="1.4"></line>`;
+      return `<line x1="${x}" y1="0" x2="${x}" y2="${height - 8}" stroke="${cssVar("--seq-line", "#c5d4e2")}" stroke-width="1.4"></line>`;
     })
     .join("");
 
@@ -179,14 +189,17 @@ export function renderSequence(host, command, { step = 0, phase = "request", int
       const x1 = xOf(message.from);
       const x2 = xOf(message.to);
       const current = !complete && index === visible.length - 1;
-      const color = LANES[message.reply ? message.from : message.from]?.color || "#d7f3ff";
+      const color = laneColor(message.from);
       const dir = x2 >= x1 ? 1 : -1;
       const start = x1 + dir * 8;
       const end = x2 - dir * 8;
       const mid = (start + end) / 2;
+      const label = shortLabel(message.label, 42);
+      const ink = cssVar("--seq-bg", "#f8fbfc");
       return `<g class="seq-msg${current ? " is-current" : ""}" data-step="${message.stepIndex}" data-phase="${message.phase}">
+        <title>${escapeXml(message.label)}</title>
         <line x1="${start}" y1="${y}" x2="${end}" y2="${y}" stroke="${color}" stroke-width="${current ? 2.6 : 1.7}" marker-end="url(#arrow-${message.from})"></line>
-        <text x="${mid}" y="${y - 6}" text-anchor="middle" fill="${color}" font-size="11">${escapeXml(message.label)}</text>
+        <text x="${mid}" y="${y - 7}" text-anchor="middle" fill="${color}" stroke="${ink}" stroke-width="4" paint-order="stroke" font-size="12">${escapeXml(label)}</text>
         ${current ? `<circle r="4.5" fill="${color}"><animateMotion dur="1.1s" repeatCount="indefinite" path="M ${start} ${y} L ${end} ${y}"></animateMotion></circle>` : ""}
       </g>`;
     })
@@ -195,7 +208,7 @@ export function renderSequence(host, command, { step = 0, phase = "request", int
   const markers = lanes
     .map(
       (id) => `<marker id="arrow-${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-        <path d="M 0 0 L 10 5 L 0 10 z" fill="${LANES[id].color}"></path>
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="${laneColor(id)}"></path>
       </marker>`,
     )
     .join("");
@@ -207,7 +220,7 @@ export function renderSequence(host, command, { step = 0, phase = "request", int
     </div>
     <svg class="sequence" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Sequence of calls for ${escapeXml(command.name)}">
       <defs>${markers}</defs>
-      <rect width="${width}" height="${height}" fill="#000"></rect>
+      <rect width="${width}" height="${height}" fill="${cssVar("--seq-bg", "#f7fafc")}"></rect>
       ${laneSvg}
       ${messageSvg}
     </svg>
